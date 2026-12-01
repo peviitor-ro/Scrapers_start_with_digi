@@ -50,7 +50,11 @@ def get_json_with_retries(url: str, headers: dict, attempts: int = 5):
     '''
 
     for attempt in range(attempts):
-        json_data = GetRequestJson(url=url, custom_headers=headers)
+        try:
+            json_data = GetRequestJson(url=url, custom_headers=headers)
+        except Exception:
+            json_data = None
+
         if isinstance(json_data, dict):
             return json_data
 
