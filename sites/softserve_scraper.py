@@ -13,81 +13,90 @@
 # ---> get_data_with_regex(expression: str, object: str)
 #
 #
+import json
 import time
+from shutil import which
 
-import requests
+from selenium import webdriver
+from selenium.webdriver.chrome.options import Options
+from selenium.webdriver.chrome.service import Service
 
 from __utils import (
-    get_county,
-    get_job_type,
     Item,
     UpdateAPI,
-    DEFAULT_HEADERS,
 )
 
-# The career site is behind Imperva/Incapsula. From time to time it answers
-# with its html challenge page instead of the json payload, so every request
-# is repeated until the json answer shows up.
+# The career site is behind Imperva/Incapsula. Plain requests get the challenge
+# page, so the json API is fetched from a real browser session.
 MAX_ATTEMPTS = 6
 WAIT_BETWEEN_ATTEMPTS = 3
 WAIT_BETWEEN_PAGES = 1
-REQUEST_TIMEOUT = 60
-
-session = requests.Session()
-
-# Imperva blocks the default "python-requests/x.y" agent with a 403 challenge
-# page, so the browser user agent is set on the session as well.
-session.headers.update({
-    'User-Agent': DEFAULT_HEADERS['User-Agent'],
-})
+PAGE_LOAD_TIMEOUT = 60
+CHALLENGE_WAIT = 8
 
 
-def get_dynamic_headers(page: str):
+def get_driver():
     '''
-    >>>>> This function make dynamic headers for SoftServe.
-
-    params: page: str -> its mean page for referer.
-    return: url, headers
+    ... start a browser that can pass the source website's JS challenge.
     '''
+    options = Options()
+    options.add_argument('--headless=new')
+    options.add_argument('--disable-gpu')
+    options.add_argument('--no-sandbox')
+    options.add_argument('--disable-dev-shm-usage')
+    options.add_argument('--window-size=1280,2000')
+    options.add_experimental_option('excludeSwitches', ['enable-automation'])
+    options.add_experimental_option('useAutomationExtension', False)
+    options.add_argument('--disable-blink-features=AutomationControlled')
+    options.add_argument(
+        '--user-agent=Mozilla/5.0 (X11; Linux x86_64) '
+        'AppleWebKit/537.36 (KHTML, like Gecko) '
+        'Chrome/120.0.0.0 Safari/537.36'
+    )
 
-    url = f'https://career.softserveinc.com/en-us/vacancy/search?country[]=romania&page={page}'
-
-    headers = DEFAULT_HEADERS.copy()
-    headers.update({
-        'authority': 'career.softserveinc.com',
-        'accept': 'application/json, text/plain, */*',
-        'referer': f'https://career.softserveinc.com/en-us/vacancies/country-romania/page-{page}',
-    })
-
-    return url, headers
+    driver_path = which('chromedriver') or '/usr/bin/chromedriver'
+    driver = webdriver.Chrome(service=Service(driver_path), options=options)
+    driver.set_page_load_timeout(PAGE_LOAD_TIMEOUT)
+    return driver
 
 
-def get_api_data(url: str, headers: dict):
+def get_api_url(page):
     '''
-    >>>>> Request the json API and return the parsed payload.
+    >>>>> Build the json API url for a given page.
+    '''
+    return f'https://career.softserveinc.com/en-us/vacancy/search?country[]=romania&page={page}'
+
+
+def get_api_data(driver, page):
+    '''
+    >>>>> Request the json API from browser context and return the parsed payload.
     >>>>> None when the site keeps answering with the Incapsula challenge.
     '''
+    url = get_api_url(page)
 
     for attempt in range(MAX_ATTEMPTS):
-        json_data = None
-
         try:
-            response = session.get(
+            data = driver.execute_script(
+                """
+                return fetch(arguments[0], {
+                    headers: {'Accept': 'application/json, text/plain, */*'}
+                }).then(r => r.text());
+                """,
                 url,
-                headers=headers,
-                verify=False,
-                timeout=REQUEST_TIMEOUT,
             )
-            json_data = response.json()
-        except (requests.RequestException, ValueError):
-            json_data = None
+            json_data = json.loads(data)
+            if isinstance(json_data, dict) and isinstance(json_data.get('data'), list):
+                return json_data
+        except Exception:
+            pass
 
-        if isinstance(json_data, dict) and isinstance(json_data.get('data'), list):
-            return json_data
-
-        # Incapsula challenge page (or a broken answer) -> wait and try again
         if attempt < MAX_ATTEMPTS - 1:
             time.sleep(WAIT_BETWEEN_ATTEMPTS * (attempt + 1))
+            try:
+                driver.get('https://career.softserveinc.com/en-us/vacancies/country-romania')
+                time.sleep(CHALLENGE_WAIT)
+            except Exception:
+                pass
 
     return None
 
@@ -98,47 +107,50 @@ def scraper():
     '''
 
     job_list = []
-    page = 1
-    flag = True
-    while flag:
+    driver = get_driver()
+    try:
+        driver.get('https://career.softserveinc.com/en-us/vacancies/country-romania')
+        time.sleep(CHALLENGE_WAIT)
 
-        # make dynamic headers
-        url_for_API, headers_for_API = get_dynamic_headers(str(page))
+        page = 1
+        flag = True
+        while flag:
+            json_data = get_api_data(driver, page)
 
-        json_data = get_api_data(url_for_API, headers_for_API)
+            if json_data is None:
+                # the API is not answering right now -> stop with what we have
+                break
 
-        if json_data is None:
-            # the API is not answering right now -> stop with what we have
-            break
+            jobs_on_page = json_data.get('data', [])
 
-        jobs_on_page = json_data.get('data', [])
+            if jobs_on_page:
+                for job in jobs_on_page:
+                    #
+                    job_type = job.get('remote')
 
-        if jobs_on_page:
-            for job in jobs_on_page:
-                #
-                job_type = job.get('remote')
+                    # get jobs items from response
+                    job_list.append(Item(
+                        job_title=job.get('name'),
+                        job_link=job.get('url'),
+                        company='SoftServe',
+                        country='Romania',
+                        county='',
+                        city='',
+                        remote='remote' if job_type == 1 else 'on-site',
+                    ).to_dict())
+            else:
+                flag = False
 
-                # get jobs items from response
-                job_list.append(Item(
-                    job_title=job.get('name'),
-                    job_link=job.get('url'),
-                    company='SoftServe',
-                    country='Romania',
-                    county='',
-                    city='',
-                    remote='remote' if job_type == 1 else 'on-site',
-                ).to_dict())
-        else:
-            flag = False
+            # the API tells us how many pages hold results
+            meta = json_data.get('meta') or {}
+            last_page = meta.get('last_page')
+            if last_page and page >= last_page:
+                flag = False
 
-        # the API tells us how many pages hold results
-        meta = json_data.get('meta') or {}
-        last_page = meta.get('last_page')
-        if last_page and page >= last_page:
-            flag = False
-
-        page += 1
-        time.sleep(WAIT_BETWEEN_PAGES)
+            page += 1
+            time.sleep(WAIT_BETWEEN_PAGES)
+    finally:
+        driver.quit()
 
     return job_list
 
