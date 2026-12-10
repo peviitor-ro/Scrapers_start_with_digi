@@ -33,22 +33,36 @@ def scraper():
 
     try:
         soup = GetStaticSoup(url)
-    except (requests.exceptions.ConnectTimeout, requests.exceptions.Timeout, 
-            requests.exceptions.ConnectionError) as e:
+    except (requests.exceptions.ConnectTimeout, requests.exceptions.Timeout,
+            requests.exceptions.ConnectionError):
         return []
 
     job_list = []
     for job in soup.select('div.awsm-job-listing-item.awsm-list-item'):
+        title_el = job.select_one('h2.awsm-job-post-title')
+        link_el = job.select_one('a.awsm-job-item, a.awsm-job-more, h2.awsm-job-post-title a, a[href]')
+        if not title_el or not link_el or not link_el.get('href'):
+            continue
 
-        # get jobs items from response
+        location_el = job.select_one('.awsm-job-specification-job-location, .awsm-job-specification-location')
+        location_text = location_el.get_text(' ', strip=True) if location_el else ''
+
+        city = ''
+        county = ''
+        if location_text:
+            parts = [p.strip() for p in location_text.replace('Romania', '').split(',') if p.strip()]
+            if parts:
+                city = parts[0]
+                county = get_county(city) or ''
+
         job_list.append(Item(
-            job_title=job.select_one('h2.awsm-job-post-title').text.strip(),
-            job_link=job.select_one('a.awsm-job-more')['href'],
+            job_title=title_el.get_text(strip=True),
+            job_link=link_el['href'],
             company='RomSoft',
             country='Romania',
-            county='',
-            city='',
-            remote='remote',
+            county=county,
+            city=city,
+            remote='remote' if not city else '',
         ).to_dict())
 
     return job_list

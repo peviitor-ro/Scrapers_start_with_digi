@@ -16,6 +16,7 @@
 import json
 
 from __utils import (
+    GetRequestJson,
     GetStaticSoup,
     get_county,
     Item,
