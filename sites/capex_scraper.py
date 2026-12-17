@@ -14,94 +14,61 @@
 #
 #
 from __utils import (
-    PostRequestJson,
+    HackCloudFlare,
     get_county,
-    get_job_type,
     Item,
     UpdateAPI,
-
-    # for on time use
-    GetHeadersDict,
-
-    # re
-    get_data_with_regex,
 )
 
 
-def get_verification_tokens():
-    '''
-    ... get verification token site and afinity same site!
-    '''
-
-    re_data = GetHeadersDict('https://portal.dynamicsats.com/JobListing/347022b3-2e4e-48d2-9dac-9f7d78675080')
-
-    # get data with request
-    request_verification_token = get_data_with_regex('__RequestVerificationToken=([^;]+);', str(re_data))
-    afinity_same_site = get_data_with_regex('ARRAffinity=([^;]+);', str(re_data))
-
-    return request_verification_token, afinity_same_site
-
-
-# ---> Get tokens once - for this time scraping
-id_from_function = get_verification_tokens()
-
-
-def make_headers():
-    '''
-    ... make headers for post requests
-    '''
-    url = 'https://portal.dynamicsats.com/JobListing/WebForm/JobListing_Read'
-
-    headers = {
-            'authority': 'portal.dynamicsats.com',
-            'accept': '*/*',
-            'accept-language': 'en-US,en;q=0.5',
-            'content-type': 'application/x-www-form-urlencoded; charset=UTF-8',
-            'cookie': f'{id_from_function[0]} {id_from_function[1]}' if id_from_function[0] else f'{id_from_function[1]}',
-            'origin': 'https://portal.dynamicsats.com',
-            'referer': 'https://portal.dynamicsats.com/JobListing/347022b3-2e4e-48d2-9dac-9f7d78675080',
-            'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-            'x-requested-with': 'XMLHttpRequest',
-        }
-
-    data_raw = {
-            'sort': '',
-            'group': '',
-            'filter': '',
-            'formId': '347022b3-2e4e-48d2-9dac-9f7d78675080'
-        }
-
-    return url, headers, data_raw
-
-
 def scraper():
-    '''
+    """
     ... scrape data from Capex scraper.
-    '''
+    """
 
-    data_uhp = make_headers()
-
+    soup = HackCloudFlare("https://capex.com/en/careers")
     job_list = []
-    if len(check_json := PostRequestJson(url=data_uhp[0], custom_headers=data_uhp[1], data_raw=data_uhp[2])) > 0:
-        for job in check_json['Data']:
 
-            if (location := job.get('dcrs_location').lower().split('-')[0].strip()) and 'bucharest' in location:
-                location = "Bucuresti"
+    if not soup:
+        return job_list
 
-                location_finish = get_county(location=location)
+    # The careers page no longer lists open positions; parse defensively in case
+    # job links are added back in the future.
+    for link in soup.select('a[href]'):
+        href = (link.get("href") or "").strip()
+        title = link.get_text(" ", strip=True)
 
-                # get jobs items from response
-                job_list.append(Item(
-                    job_title=job.get('dcrs_jobtitle'),
-                    job_link=job.get('JobUrl'),
-                    company='Capex',
-                    country='Romania',
-                    county=location_finish[0] if True in location_finish else None,
-                    city='all' if location.lower() == location_finish[0].lower()\
-                                        and True in location_finish and 'bucuresti' != location.lower()\
-                                            else location,
-                    remote='on-site',
-                ).to_dict())
+        if not href or not title:
+            continue
+
+        href_lower = href.lower()
+        title_lower = title.lower()
+        if not any(keyword in href_lower for keyword in ("job", "career", "position", "apply")):
+            continue
+        if "career" in href_lower and title_lower in {"careers", "career", "join us"}:
+            continue
+
+        if href.startswith("/"):
+            href = "https://capex.com" + href
+
+        location = "Bucuresti"
+        location_finish = get_county(location=location)
+
+        job_list.append(
+            Item(
+                job_title=title,
+                job_link=href,
+                company="Capex",
+                country="Romania",
+                county=location_finish[0] if True in location_finish else None,
+                city="all"
+                if location.lower() == location_finish[0].lower()
+                and True in location_finish
+                and "bucuresti" != location.lower()
+                else location,
+                remote="on-site",
+            ).to_dict()
+        )
 
     return job_list
 
