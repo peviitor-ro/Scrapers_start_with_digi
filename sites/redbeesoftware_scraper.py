@@ -31,8 +31,14 @@ def scraper():
     soup = GetStaticSoup(career_url)
 
     job_list = []
-    seen = set()
+    if not soup:
+        return job_list
 
+    page_text = soup.get_text(" ", strip=True).lower()
+    if "no job openings available" in page_text or "no openings" in page_text:
+        return job_list
+
+    seen = set()
     for anchor in soup.select('a[href*="/career/"]'):
         href = (anchor.get("href") or "").strip()
         if not href or href in {"/career", "/career/"}:
@@ -41,7 +47,9 @@ def scraper():
             href = href[len(base_url):]
         if not href.startswith("/career/"):
             continue
-        if href.rstrip("/").endswith("/career"):
+
+        slug = href.rstrip("/").split("/")[-1]
+        if slug in {"career", "academy"}:
             continue
         if href.startswith("/_next") or href.endswith(".js") or href.endswith(".css"):
             continue

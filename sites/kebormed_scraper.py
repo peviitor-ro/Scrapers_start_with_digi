@@ -30,11 +30,18 @@ def scraper():
 
     job_list = []
     for job in soup.select('#careers a'):
+        title_el = job.select_one('div.text')
+        if not title_el:
+            continue
+        title = title_el.get_text(strip=True)
+        link = (job.get('href') or '').strip()
+        if not title or not link:
+            continue
 
         # get jobs items from response
         job_list.append(Item(
-            job_title=job.select_one('div.text').text,
-            job_link=job['href'],
+            job_title=title,
+            job_link=link,
             company='KeborMed',
             country='Romania',
             county='',
