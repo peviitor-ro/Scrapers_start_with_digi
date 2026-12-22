@@ -76,9 +76,6 @@ def scraper():
     for job in get_jobs_from_api():
         job_data = job.get("response", {})
 
-        if "Farmexim" not in job_data.get("sfstd_marketingBrand_obj", []):
-            continue
-
         location_finish = get_county(
             location=(job_data.get("jobLocationState") or [None])[0]
         )
