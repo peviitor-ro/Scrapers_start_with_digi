@@ -35,7 +35,13 @@ def scraper():
         return job_list
 
     page_text = soup.get_text(" ", strip=True).lower()
-    if "no job openings available" in page_text or "no openings" in page_text:
+    no_jobs_markers = [
+        "no job openings available",
+        "no openings right now",
+        "don't have any openings",
+        "no openings",
+    ]
+    if any(marker in page_text for marker in no_jobs_markers):
         return job_list
 
     seen = set()
@@ -50,6 +56,8 @@ def scraper():
 
         slug = href.rstrip("/").split("/")[-1]
         if slug in {"career", "academy"}:
+            continue
+        if "/career/academy" in href:
             continue
         if href.startswith("/_next") or href.endswith(".js") or href.endswith(".css"):
             continue
